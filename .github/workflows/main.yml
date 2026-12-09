@@ -11,7 +11,7 @@ on:
 
 jobs:
   frontend_compile:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright 1.55 does not support 26.04
     steps:
       - uses: actions/checkout@v2
       - name: Install Node.js

@@ -1,16 +1,18 @@
 name: Publish to npm
 
+# Publishes whenever main has a package.json version that is not on npm yet.
+# Merge a release commit (version bump + CHANGELOG) to main and this workflow
+# tests, publishes and tags it. Pushes that do not change the version are a
+# no-op. The npm trusted publisher is bound to this file name: keep it as
+# publish.yml.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Version already committed to main (for example, 2.2.0)"
-        required: true
-        type: string
 
 permissions:
-  contents: read
-  id-token: write
+  contents: write # tag and GitHub release
+  id-token: write # npm trusted publishing + provenance
 
 concurrency:
   group: npm-publish
@@ -19,9 +21,7 @@ concurrency:
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    env:
-      RELEASE_VERSION: ${{ inputs.version }}
+    runs-on: ubuntu-24.04 # Playwright 1.55 does not support 26.04
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -29,21 +29,50 @@ jobs:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
           package-manager-cache: false
-      - name: Check release version
-        run: test "$RELEASE_VERSION" = "$(node -p 'require("./package.json").version')"
+      - name: Check whether this version is already published
+        id: check
+        run: |
+          name=$(node -p 'require("./package.json").name')
+          version=$(node -p 'require("./package.json").version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if npm view "$name@$version" version >/dev/null 2>&1; then
+            echo "$name@$version is already on npm; nothing to publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Publishing $name@$version."
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Install dependencies
+        if: steps.check.outputs.publish == 'true'
         run: |
           npm install --global npm@11.19.1 pnpm@11.9.0
           pnpm install --frozen-lockfile
       - name: Validate and build
+        if: steps.check.outputs.publish == 'true'
         run: |
           pnpm format
           pnpm lint
           pnpm test
           pnpm build:ci
       - name: Test packed package
+        if: steps.check.outputs.publish == 'true'
         run: |
           pnpm exec playwright install --with-deps chromium
           pnpm test:packed
       - name: Publish tested tarball
-        run: npm publish ".packed-test/nitro-bio-sequence-viewers-${RELEASE_VERSION}.tgz" --access public --tag latest --ignore-scripts
+        if: steps.check.outputs.publish == 'true'
+        run: npm publish ".packed-test/nitro-bio-sequence-viewers-${{ steps.check.outputs.version }}.tgz" --access public --tag latest --ignore-scripts
+      - name: Tag and create a GitHub release
+        if: steps.check.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          node -e '
+            const log = require("fs").readFileSync("CHANGELOG.md", "utf8");
+            const start = log.indexOf("## " + process.env.VERSION);
+            const rest = start === -1 ? "" : log.slice(start).split("\n").slice(1).join("\n");
+            const end = rest.search(/^## /m);
+            process.stdout.write((end === -1 ? rest : rest.slice(0, end)).trim() || "See CHANGELOG.md.");
+          ' > release-notes.md
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file release-notes.md

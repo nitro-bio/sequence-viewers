@@ -128,10 +128,12 @@ measurements; see [the benchmark guide](benchmarks/README.md) for reproduction.
 
 ## Publishing
 
-The manual [Publish to npm workflow](https://github.com/nitro-bio/sequence-viewers/actions/workflows/publish.yml)
-publishes the version committed to `main`. It builds the package and runs the
-packed integration suite before publishing that same tarball to npm's `latest`
-tag.
+The [Publish to npm workflow](https://github.com/nitro-bio/sequence-viewers/actions/workflows/publish.yml)
+runs on every push to `main`. When `package.json` has a version that is not on
+npm yet, it builds the package, runs the packed integration suite, publishes
+that same tarball to npm's `latest` tag and creates the `vX.Y.Z` GitHub
+release. To release, merge a commit that bumps the version and updates
+`CHANGELOG.md`; other merges publish nothing.
 
 A package maintainer must configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
 once, using npm 11.15 or newer and completing its two-factor authentication prompt:
